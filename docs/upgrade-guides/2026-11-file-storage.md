@@ -9,7 +9,7 @@
 
 파일을 올리면(`POST /api/files`) 바이트는 설정된 저장소(`STORAGE_DRIVER`)에, 나머지 정보는 `files` 테이블에
 들어가고, 캐시할 수 있는 주소(`/files/{id}.{확장자}`, `CDN_BASE_URL`이 있으면 CDN 주소)가 돌아옵니다.
-설명은 README의 "파일 업로드와 CDN" 절에 있습니다.
+설명은 `docs/boilerplate.md`(예전에는 README.md)의 "파일 업로드와 CDN" 절에 있습니다.
 
 ## 0. 작업 원칙
 

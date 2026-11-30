@@ -467,7 +467,7 @@ positioning으로의 전환은 `@position-try`가 안정화된 뒤 **JS 배치 �
 
 - `docs/ui-automation.md` — 원칙 1의 컴포넌트 목록에 `Palette` 추가, 파생 testid 표 갱신,
   상태 신호 표에 `aria-selected` 추가
-- `README.md` — 디자인 시스템 항목에 한 줄
+- `docs/boilerplate.md` — 디자인 시스템 항목에 한 줄
 - `design-system-page.tsx` — 쇼케이스 섹션 추가. **knip이 미사용 export를 에러로 잡으므로
   쇼케이스 등록은 선택이 아니라 필수입니다.**
 

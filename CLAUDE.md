@@ -1,6 +1,16 @@
 # CLAUDE.md
 
-이 저장소에서 작업하는 AI 에이전트용 고정 전제입니다. 사람을 위한 설명은 [README.md](README.md)에 있습니다.
+이 저장소에서 작업하는 AI 에이전트용 고정 전제입니다. 사람을 위한 설명은 서비스 소개인 [README.md](README.md)와 보일러플레이트 설명인
+[docs/boilerplate.md](docs/boilerplate.md)에 있습니다.
+
+## 문서 소유권 — README는 서비스의 것
+
+- `README.md`는 **서비스의 것**입니다. 업스트림은 이 파일을 고치지 않습니다(고치면 다운스트림과 머지 충돌이
+  납니다). 다운스트림은 마음껏 서비스 소개로 채웁니다.
+- 보일러플레이트의 설명(폴더 구조, 명령, 아키텍처 결정, 기본 기능)은 `docs/boilerplate.md`에 있고 업스트림
+  머지로 갱신됩니다. **다운스트림은 이 파일을 고치지 않습니다.** 서비스에만 해당하는 설명은 `README.md`에 씁니다.
+- 보일러플레이트에서 기능·명령·구조를 바꾸면 `README.md`가 아니라 `docs/boilerplate.md`를 고칩니다.
+  `README.md`는 업스트림 변경으로 건드리지 않습니다.
 
 ## 검증
 
@@ -27,7 +37,7 @@
 
 - 헤더·푸터의 제목/부제목(`app.title`/`app.tagline`, ko·en)과 `index.html`의 `<title>`은 보일러플레이트의 기본값입니다.
   이 저장소가 다운스트림이라면 **서비스의 의도에 맞게 바꾸는 것을 권장**합니다. 로고와 파비콘 위치는
-  [`src/client/brand.ts`](src/client/brand.ts) 주석에 있습니다.
+  [`src/client/brand.ts`](src/client/brand.ts) 주석에 있습니다. `README.md`도 서비스 소개로 바꿉니다.
 
 ## 회원/인증 — 확정된 전제 (질문·재검토·대안 제시 금지)
 

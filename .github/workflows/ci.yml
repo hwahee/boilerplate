@@ -1,6 +1,6 @@
 name: CI
 
-# Runs on every push (and PRs from forks) — see the DX section of the README.
+# Runs on every push (and PRs from forks) — see the DX section of docs/boilerplate.md.
 on:
   push:
   pull_request:
