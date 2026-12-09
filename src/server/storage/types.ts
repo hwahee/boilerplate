@@ -15,6 +15,10 @@
  * A store holds bytes and nothing else: the name, type, size and owner of a
  * file are rows in the `files` table. Stored bytes never change — a new
  * upload is a new key — which is what lets a CDN keep them forever.
+ *
+ * A key is `{folder}/{name}` (see ./keys.ts): every driver keeps each folder
+ * apart — a directory, an S3 key prefix, a Drive subfolder — so the store's
+ * own rules can be set per folder.
  */
 export type BlobBody = Blob | ReadableStream<Uint8Array>;
 

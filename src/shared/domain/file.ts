@@ -27,6 +27,28 @@ export interface StoredFile {
 /** The form field `POST /api/files` reads the file from. */
 export const UPLOAD_FIELD = 'file';
 
+/**
+ * What an upload is for. Each purpose is a folder of its own in the store
+ * (`attachments/…`), so the store's own rules — lifecycle, access, backups —
+ * can differ by purpose. A request picks one of these and nothing else: it
+ * never names a path. Add an entry to add a purpose; the name becomes the
+ * folder name, so keep it to lowercase letters, digits and hyphens, at least
+ * three characters, and never put a member's id or anything else personal in
+ * it — it ends up in store paths and CDN logs.
+ */
+export const FILE_PURPOSES = ['attachments'] as const;
+export type FilePurpose = (typeof FILE_PURPOSES)[number];
+
+/** The purpose of an upload that names none. */
+export const DEFAULT_FILE_PURPOSE: FilePurpose = 'attachments';
+
+/** The form field `POST /api/files` reads the purpose from; optional. */
+export const UPLOAD_PURPOSE_FIELD = 'purpose';
+
+export function isFilePurpose(value: unknown): value is FilePurpose {
+  return (FILE_PURPOSES as readonly unknown[]).includes(value);
+}
+
 /** What an upload that is not a recognized image is stored and served as: a download. */
 export const BINARY_CONTENT_TYPE = 'application/octet-stream';
 

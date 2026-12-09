@@ -23,7 +23,12 @@ import type {
   ChatMessage,
   SendChatMessageInput,
 } from '@shared/domain/chat';
-import { UPLOAD_FIELD, type StoredFile } from '@shared/domain/file';
+import {
+  UPLOAD_FIELD,
+  UPLOAD_PURPOSE_FIELD,
+  type FilePurpose,
+  type StoredFile,
+} from '@shared/domain/file';
 import type { Sitemap } from '@shared/domain/sitemap';
 import type { CreateTodoInput, Todo, TodoListQuery, UpdateTodoInput } from '@shared/domain/todo';
 import type { User } from '@shared/domain/user';
@@ -190,16 +195,20 @@ export const filesApi = {
    * `POST /api/files`
    *
    * Uploads one file. Members only.
-   * - Body:   multipart/form-data with the file in the `file` field.
-   * - Errors: 400 `VALIDATION_ERROR` (no file, or empty), 401 `UNAUTHORIZED`
+   * - Body:   multipart/form-data with the file in the `file` field, and
+   *           optionally what it is for in `purpose` (one of `FILE_PURPOSES`;
+   *           `attachments` when left out).
+   * - Errors: 400 `VALIDATION_ERROR` (no file, empty, or an unknown purpose),
+   *           401 `UNAUTHORIZED`
    *           for a guest, 413 `PAYLOAD_TOO_LARGE` with `details.maxBytes`.
    * - Returns 201 with the `StoredFile`. Its `contentType` is what the server
    *   found in the bytes: a known image format, or `application/octet-stream`
    *   (served as a download).
    */
-  upload(file: File): Promise<StoredFile> {
+  upload(file: File, purpose?: FilePurpose): Promise<StoredFile> {
     const form = new FormData();
     form.set(UPLOAD_FIELD, file);
+    if (purpose) form.set(UPLOAD_PURPOSE_FIELD, purpose);
     return apiFetch('/api/files', { method: 'POST', body: form });
   },
 
