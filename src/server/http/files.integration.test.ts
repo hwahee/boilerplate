@@ -12,6 +12,8 @@ import { memberCookie, startFakeIssuer } from '../auth/fake-issuer';
 import { loadServerConfig, type ServerConfig } from '../config';
 import { createContainer, type Container } from '../container';
 import { silentLogger } from '../lib/log';
+import { createMemoryBlobStore } from '../storage/memory';
+import type { BlobStore } from '../storage/types';
 
 const MAX_BYTES = 2048;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
@@ -24,8 +26,19 @@ let baseUrl: string;
 let alice: string;
 let bob: string;
 
-function boot(serverConfig: ServerConfig) {
-  const bootContainer = createContainer(serverConfig, { log: silentLogger });
+/** The memory store, with the keys it was given, so tests can see where bytes went. */
+const memoryBlobs = createMemoryBlobStore();
+const storedKeys: string[] = [];
+const blobs: BlobStore = {
+  ...memoryBlobs,
+  put(key, bytes, contentType) {
+    storedKeys.push(key);
+    return memoryBlobs.put(key, bytes, contentType);
+  },
+};
+
+function boot(serverConfig: ServerConfig, overrides: { blobs?: BlobStore } = {}) {
+  const bootContainer = createContainer(serverConfig, { log: silentLogger, ...overrides });
   const bootServer = Bun.serve({
     port: 0,
     ...buildApp(bootContainer, { shuttingDown: false }),
@@ -43,7 +56,7 @@ beforeAll(() => {
     STORAGE_DRIVER: 'memory',
     UPLOAD_MAX_BYTES: String(MAX_BYTES),
   });
-  ({ container, server, baseUrl } = boot(config));
+  ({ container, server, baseUrl } = boot(config, { blobs }));
   alice = memberCookie(config, { userId: 'alice' });
   bob = memberCookie(config, { userId: 'bob' });
 });
@@ -57,10 +70,11 @@ afterAll(async () => {
 function upload(
   bytes: Uint8Array<ArrayBuffer>,
   name: string,
-  options: { cookie?: string | null; to?: string; type?: string } = {},
+  options: { cookie?: string | null; to?: string; type?: string; purpose?: string } = {},
 ): Promise<Response> {
   const form = new FormData();
   form.set('file', new File([bytes], name, { type: options.type ?? 'application/x-claimed' }));
+  if (options.purpose !== undefined) form.set('purpose', options.purpose);
   const cookie = options.cookie === undefined ? alice : options.cookie;
   return fetch(`${options.to ?? baseUrl}/api/files`, {
     method: 'POST',
@@ -131,6 +145,33 @@ describe('POST /api/files', () => {
     });
     expect(noFile.status).toBe(400);
     expect(await errorCode(noFile)).toBe('VALIDATION_ERROR');
+  });
+});
+
+describe('POST /api/files — purpose', () => {
+  test('stores the bytes in the folder of the purpose; the address stays the same', async () => {
+    const response = await upload(PNG, 'cat.png', { purpose: 'attachments' });
+    expect(response.status).toBe(201);
+    const file = (await response.json()) as StoredFile;
+    expect(storedKeys.at(-1)).toBe(`attachments/${file.id}`);
+    expect(file.url).toBe(`/files/${file.id}.png`);
+    expect((await fetch(baseUrl + file.url)).status).toBe(200);
+  });
+
+  test('an upload that names no purpose is an attachment', async () => {
+    const file = await uploaded(PNG, 'cat.png');
+    expect(storedKeys.at(-1)).toBe(`attachments/${file.id}`);
+  });
+
+  test('turns away a purpose not on the list, and anything path-like', async () => {
+    for (const purpose of ['avatars', '../attachments', 'attachments/../x', '/etc']) {
+      const before = storedKeys.length;
+      const response = await upload(PNG, 'cat.png', { purpose });
+      expect(response.status).toBe(400);
+      const body = (await response.json()) as ApiErrorBody;
+      expect(body.error.code).toBe('VALIDATION_ERROR');
+      expect(storedKeys.length).toBe(before); // nothing reached the store
+    }
   });
 });
 

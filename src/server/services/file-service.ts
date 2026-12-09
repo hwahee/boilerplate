@@ -7,7 +7,12 @@
  * either way the leftover is bytes nobody points at, never a row whose bytes
  * are missing.
  */
-import { detectContentType, fileExtension, type StoredFile } from '@shared/domain/file';
+import {
+  detectContentType,
+  fileExtension,
+  type FilePurpose,
+  type StoredFile,
+} from '@shared/domain/file';
 import { nowUtc } from '@shared/time';
 import { ValidationError } from '@shared/validation';
 
@@ -44,11 +49,16 @@ export class FileService {
     return this.deps.config.uploadMaxBytes;
   }
 
-  /** Stores an upload. `ownerId` is the member uploading, or null without sign-in. */
+  /**
+   * Stores an upload. `ownerId` is the member uploading, or null without
+   * sign-in. `purpose` is the folder it goes into in the store
+   * (`{purpose}/{id}`); its address does not change with it.
+   */
   async upload(input: {
     name: string;
     bytes: Uint8Array<ArrayBuffer>;
     ownerId: string | null;
+    purpose: FilePurpose;
   }): Promise<StoredFile> {
     const { bytes } = input;
     if (bytes.byteLength === 0) {
@@ -58,7 +68,7 @@ export class FileService {
 
     const id = crypto.randomUUID();
     const contentType = detectContentType(bytes);
-    const storageRef = await this.deps.blobs.put(id, bytes, contentType);
+    const storageRef = await this.deps.blobs.put(`${input.purpose}/${id}`, bytes, contentType);
     const record: FileRecord = {
       id,
       ownerId: input.ownerId,

@@ -1,7 +1,7 @@
 /**
  * Uploaded files.
  *
- *   POST   /api/files      — upload (multipart/form-data, field `file`)
+ *   POST   /api/files      — upload (multipart/form-data, fields `file` and `purpose`)
  *   DELETE /api/files/:id  — delete one's own upload
  *   GET    /files/:name    — the bytes; what `StoredFile.url` points at
  *
@@ -13,7 +13,15 @@
  * /api because it serves documents, not the application API: a file's bytes
  * never change, so every answer may be cached forever.
  */
-import { isInlineImage, UPLOAD_FIELD } from '@shared/domain/file';
+import {
+  DEFAULT_FILE_PURPOSE,
+  FILE_PURPOSES,
+  isFilePurpose,
+  isInlineImage,
+  UPLOAD_FIELD,
+  UPLOAD_PURPOSE_FIELD,
+  type FilePurpose,
+} from '@shared/domain/file';
 import { ValidationError } from '@shared/validation';
 
 import { requireMember } from '../auth/session';
@@ -33,10 +41,24 @@ const notAFile = () =>
     },
   ]);
 
+/** The upload's purpose: one of `FILE_PURPOSES`, never a path the request makes up. */
+function purposeOf(form: FormData): FilePurpose {
+  const value = form.get(UPLOAD_PURPOSE_FIELD);
+  if (value === null || value === '') return DEFAULT_FILE_PURPOSE;
+  if (isFilePurpose(value)) return value;
+  throw new ValidationError([
+    {
+      path: UPLOAD_PURPOSE_FIELD,
+      message: `Expected one of: ${FILE_PURPOSES.join(', ')}`,
+      code: 'invalid_value',
+    },
+  ]);
+}
+
 export function fileCollectionRoutes(container: Container, deps: HttpDeps) {
   return apiRoute<'/api/files'>(
     {
-      /** POST /api/files (multipart, field `file`) → 201 StoredFile | 400 | 401 for a guest | 413 */
+      /** POST /api/files (multipart, `file` and optional `purpose`) → 201 StoredFile | 400 | 401 for a guest | 413 */
       POST: async (req, ctx) => {
         requireMember(ctx.caller);
         const files = container.fileService();
@@ -49,13 +71,15 @@ export function fileCollectionRoutes(container: Container, deps: HttpDeps) {
 
         const form = await req.formData().catch(() => null);
         const file = form?.get(UPLOAD_FIELD);
-        if (!(file instanceof File)) throw notAFile();
+        if (!form || !(file instanceof File)) throw notAFile();
         if (file.size > files.maxBytes) throw new PayloadTooLargeError(files.maxBytes);
+        const purpose = purposeOf(form);
 
         const stored = await files.upload({
           name: file.name,
           bytes: new Uint8Array(await file.arrayBuffer()),
           ownerId: ctx.caller.kind === 'member' ? ctx.caller.userId : null,
+          purpose,
         });
         return json(stored, { status: 201 });
       },

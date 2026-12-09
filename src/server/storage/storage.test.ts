@@ -23,7 +23,8 @@ afterAll(async () => {
 
 const bytesOf = (text: string) => new TextEncoder().encode(text);
 const textOf = (body: BlobBody | null) => (body ? new Response(body).text() : null);
-const newKey = () => crypto.randomUUID();
+/** A key as the file service makes them: `{purpose}/{id}`. */
+const newKey = (folder = 'attachments') => `${folder}/${crypto.randomUUID()}`;
 
 // ── S3 stand-in: path-style PUT / GET / HEAD / DELETE on /{bucket}/{key} ──────
 const s3Objects = new Map<string, { body: ArrayBuffer; type: string | null }>();
@@ -55,8 +56,12 @@ const s3Server = Bun.serve({
 cleanups.push(() => s3Server.stop(true));
 
 // ── Google Drive stand-in: token, resumable upload, download, delete ─────────
+const FOLDER_TYPE = 'application/vnd.google-apps.folder';
 const drive = {
   files: new Map<string, { name: string; parents: string[]; body: ArrayBuffer }>(),
+  folders: new Map<string, { name: string; parents: string[] }>(),
+  /** Search queries Drive was asked, in order. */
+  queries: [] as string[],
   pending: new Map<string, { name: string; parents: string[] }>(),
   tokensIssued: 0,
   /** Access tokens Drive currently accepts. */
@@ -92,6 +97,23 @@ const driveServer = Bun.serve({
       if (!meta) return new Response('', { status: 404 });
       const id = `drive-${drive.files.size + 1}`;
       drive.files.set(id, { ...meta, body: await req.arrayBuffer() });
+      return Response.json({ id });
+    }
+    if (url.pathname === '/api/files' && req.method === 'GET') {
+      // Just the query the driver sends: `'{parent}' in parents and name = '{name}' and …`.
+      const q = url.searchParams.get('q') ?? '';
+      drive.queries.push(q);
+      const [, parent, name] = /^'([^']*)' in parents and name = '([^']*)'/.exec(q) ?? [];
+      const files = [...drive.folders]
+        .filter(([, folder]) => folder.name === name && folder.parents.includes(parent ?? ''))
+        .map(([id]) => ({ id }));
+      return Response.json({ files });
+    }
+    if (url.pathname === '/api/files' && req.method === 'POST') {
+      const meta = (await req.json()) as { name: string; mimeType: string; parents: string[] };
+      if (meta.mimeType !== FOLDER_TYPE) return new Response('', { status: 400 });
+      const id = `folder-${drive.folders.size + 1}`;
+      drive.folders.set(id, { name: meta.name, parents: meta.parents });
       return Response.json({ id });
     }
     const id = url.pathname.replace('/api/files/', '');
@@ -173,6 +195,14 @@ for (const [name, create] of Object.entries(drivers)) {
       expect(await store.get(newKey())).toBeNull();
     });
 
+    test('keeps the same name in two folders apart', async () => {
+      const id = crypto.randomUUID();
+      const a = await store.put(`attachments/${id}`, bytesOf('a'), 'image/png');
+      const b = await store.put(`profile-pictures/${id}`, bytesOf('b'), 'image/png');
+      expect(await textOf(await store.get(a))).toBe('a');
+      expect(await textOf(await store.get(b))).toBe('b');
+    });
+
     test('delete removes the bytes, and deleting again is not an error', async () => {
       const ref = await store.put(newKey(), bytesOf('gone'), 'image/png');
       await store.delete(ref);
@@ -182,37 +212,69 @@ for (const [name, create] of Object.entries(drivers)) {
   });
 }
 
+/** Keys a request could try to sneak a path through; none is a storage key. */
+const NOT_KEYS = [
+  '../escape-the-root',
+  'attachments/../../escape',
+  '../attachments/0123456789',
+  '/etc/passwd',
+  'a/b/0123456789',
+  'ab/0123456789', // a folder as short as a shard directory
+];
+
 describe('local blob store', () => {
   test('never leaves the directory it was given', async () => {
     const store = createLocalBlobStore(localDir);
-    await expect(store.put('../escape', bytesOf('x'), 'image/png')).rejects.toThrow(
-      'not a storage key',
-    );
-    expect(await store.get('../../etc/passwd')).toBeNull();
+    for (const key of NOT_KEYS) {
+      await expect(store.put(key, bytesOf('x'), 'image/png')).rejects.toThrow('not a storage key');
+      expect(await store.get(key)).toBeNull();
+    }
   });
 
-  test('leaves no partial file behind', async () => {
-    const key = newKey();
-    await createLocalBlobStore(localDir).put(key, bytesOf('whole'), 'image/png');
-    expect(await readdir(join(localDir, key.slice(0, 2)))).toContain(key);
-    expect(await readdir(join(localDir, key.slice(0, 2)))).not.toContain(`${key}.partial`);
+  test('lays files out as {folder}/{shard}/{id}, leaving no partial file behind', async () => {
+    const id = crypto.randomUUID();
+    await createLocalBlobStore(localDir).put(`attachments/${id}`, bytesOf('whole'), 'image/png');
+    expect(await readdir(join(localDir, 'attachments', id.slice(0, 2)))).toEqual([id]);
+  });
+
+  test('still reads a file stored before folders, at {shard}/{id}', async () => {
+    const id = crypto.randomUUID();
+    await Bun.write(join(localDir, id.slice(0, 2), id), 'old');
+    expect(await textOf(await createLocalBlobStore(localDir).get(id))).toBe('old');
   });
 });
 
 describe('s3 blob store', () => {
-  test('stores under the key, in the bucket, with the content type', async () => {
-    const key = newKey();
-    await drivers.s3?.().put(key, bytesOf('typed'), 'image/webp');
-    expect(s3Objects.get(`/uploads/${key}`)?.type).toBe('image/webp');
+  test('stores under the key — the folder a prefix — with the content type', async () => {
+    const id = crypto.randomUUID();
+    await drivers.s3?.().put(`attachments/${id}`, bytesOf('typed'), 'image/webp');
+    expect(s3Objects.get(`/uploads/attachments/${id}`)?.type).toBe('image/webp');
   });
 });
 
 describe('google drive blob store', () => {
-  test('uploads into the configured folder and refers to files by Drive id', async () => {
-    const key = newKey();
-    const ref = await newDriveStore().put(key, bytesOf('in a folder'), 'image/png');
+  test('uploads into a subfolder of the configured folder, and refers to files by Drive id', async () => {
+    const id = crypto.randomUUID();
+    const ref = await newDriveStore().put(`attachments/${id}`, bytesOf('in a folder'), 'image/png');
     expect(ref).toStartWith('drive-');
-    expect(drive.files.get(ref)).toMatchObject({ name: key, parents: ['folder-1'] });
+    const [parent] = drive.files.get(ref)?.parents ?? [];
+    expect(drive.files.get(ref)?.name).toBe(id);
+    expect(drive.folders.get(parent ?? '')).toEqual({ name: 'attachments', parents: ['folder-1'] });
+  });
+
+  test('makes each subfolder once, and finds it again from a new instance', async () => {
+    const store = newDriveStore();
+    const parentOf = (ref: string) => drive.files.get(ref)?.parents[0];
+    const [a, b] = await Promise.all([
+      store.put(newKey('screenshots'), bytesOf('a'), 'image/png'),
+      store.put(newKey('screenshots'), bytesOf('b'), 'image/png'),
+    ]);
+    const queries = drive.queries.length;
+    const c = await store.put(newKey('screenshots'), bytesOf('c'), 'image/png');
+    expect(drive.queries.length).toBe(queries); // remembered, not looked up again
+    const d = await newDriveStore().put(newKey('screenshots'), bytesOf('d'), 'image/png');
+    expect(new Set([a, b, c, d].map(parentOf)).size).toBe(1);
+    expect([...drive.folders.values()].filter((f) => f.name === 'screenshots')).toHaveLength(1);
   });
 
   test('reuses one access token across calls', async () => {
@@ -242,10 +304,16 @@ describe('google drive blob store', () => {
 
 describe('sftp blob store', () => {
   test('lays files out like the local driver, under the remote directory', async () => {
-    const key = newKey();
-    await createSftpBlobStore(sftpConfig).put(key, bytesOf('remote'), 'image/png');
-    const shard = join(sftpRoot, 'uploads', key.slice(0, 2));
-    expect(await readdir(shard)).toEqual([key]); // no .partial left behind
+    const id = crypto.randomUUID();
+    await createSftpBlobStore(sftpConfig).put(`attachments/${id}`, bytesOf('remote'), 'image/png');
+    const shard = join(sftpRoot, 'uploads', 'attachments', id.slice(0, 2));
+    expect(await readdir(shard)).toEqual([id]); // no .partial left behind
+  });
+
+  test('still reads a file stored before folders, at {shard}/{id}', async () => {
+    const id = crypto.randomUUID();
+    await Bun.write(join(sftpRoot, 'uploads', id.slice(0, 2), id), 'old');
+    expect(await textOf(await createSftpBlobStore(sftpConfig).get(id))).toBe('old');
   });
 
   test('shares one connection, and opens a new one after a drop', async () => {
@@ -276,9 +344,9 @@ describe('sftp blob store', () => {
 
   test('never leaves the remote directory', async () => {
     const store = createSftpBlobStore(sftpConfig);
-    await expect(store.put('../escape', bytesOf('x'), 'image/png')).rejects.toThrow(
-      'not a storage key',
-    );
-    expect(await store.get('../../etc/passwd')).toBeNull();
+    for (const key of NOT_KEYS) {
+      await expect(store.put(key, bytesOf('x'), 'image/png')).rejects.toThrow('not a storage key');
+      expect(await store.get(key)).toBeNull();
+    }
   });
 });
